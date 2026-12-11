@@ -1,0 +1,99 @@
+#!/bin/bash
+
+script="$1"
+
+num_errors=0
+
+if [ "$script" = "-cut" ]; then
+    time="$2"
+    codec="$3"
+    filepath="$4"
+
+    done="FINISHED CUTTING!""\n"
+elif [ "$script" = "-comp" ]; then
+    time=0
+    codec="$2"
+    filepath="$3"
+
+    done="FINISHED COMPRESSION!""\n"
+else
+    echo -e "Incorrect script: must be -comp for compression or -cut for cutting""\n"
+    exit 1
+fi
+
+if [ "$time" -lt 0 ]; then
+    echo -e "Incorrect time: cut start time must be greater than or equal to 0""\n"
+    exit 2
+fi
+
+if [ "$codec" != "h264" -a "$codec" != "hevc" ]; then
+    echo -e "Incorrect codec: must be h264 or hevc""\n"
+    exit 3
+fi
+
+if [[ -z "$filepath" ]]; then
+    echo "Incorrect filepath: no search directory or file given""\n"
+    exit 4
+fi
+
+function script()
+{
+    tmp_name="${name%.*}tmp.mkv"
+
+    ffmpeg -hwaccel vaapi -hwaccel_output_format vaapi \
+    -vaapi_device /dev/dri/renderD128 \
+    -i "$name" \
+    -ss "$time" \
+    -map 0:v:0 -map 0:a? -map 0:s? \
+    -c:v "${codec}_vaapi" -qp 20 \
+    -c:a copy -c:s copy \
+    -max_interleave_delta 0 \
+    -avoid_negative_ts make_zero \
+    -fflags +genpts \
+    "$tmp_name"
+
+    result=$?
+    if [ "$result" -ne 0 ]; then
+	((num_errors=num_errors+1))
+	errors+="$name""\n"
+	rm "$tmp_name"
+    else
+        rm "$name"
+        mv "$tmp_name" "$name"
+    fi
+}
+
+function end_message()
+{
+    echo -e "$done"
+
+    echo -e "------------------------------------------------""\n"
+
+    if [ $num_errors -ne 0 ]; then
+	echo -e "Errors:""\n""$errors"
+    else
+	echo -e "No errors""\n"
+    fi
+}
+
+if [ "${filepath: -4}" == ".mkv" ]; then
+    name="$filepath"
+
+    script
+
+    end_message
+else
+    if [ "${filepath: -1}" != "/" ]; then
+        filepath="${filepath}/"
+    fi
+
+    shopt -s globstar
+    for file in "$filepath"**/*.mkv
+    do
+        name="$file"
+
+        script
+    done
+
+    end_message
+fi
